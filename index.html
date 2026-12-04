@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    :root { --navy:#14233b; --coral:#e87561; --cream:#f7f4ed; --ink:#202938; --muted:#687386; --line:#d9dee7; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--cream); color:var(--ink); font-family:Arial,sans-serif; }
+    header { background:var(--navy); color:white; padding:18px 16px; }
+    header h1 { margin:0; font-size:21px; }
+    header p { margin:5px 0 0; color:#dce3ef; font-size:13px; }
+    main { max-width:620px; margin:0 auto; padding:16px; }
+    .panel { background:white; border:1px solid var(--line); border-radius:14px; padding:15px; margin-bottom:14px; box-shadow:0 3px 12px rgba(20,35,59,.05); }
+    label { display:block; font-weight:700; font-size:13px; margin:10px 0 6px; }
+    input, select { width:100%; padding:12px; border:1px solid var(--line); border-radius:9px; font-size:16px; background:white; }
+    button { border:0; border-radius:10px; padding:13px 15px; font-weight:700; font-size:15px; cursor:pointer; width:100%; margin-top:10px; }
+    .primary { background:var(--navy); color:white; }
+    .coral { background:var(--coral); color:white; }
+    .secondary { background:#edf0f5; color:var(--navy); }
+    .actions { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+    .actions button { min-height:50px; }
+    #reader { width:100%; overflow:hidden; border-radius:10px; }
+    #status { padding:11px; border-radius:9px; background:#edf0f5; color:var(--navy); font-size:14px; margin-top:12px; white-space:pre-wrap; }
+    #ticket { display:none; }
+    .ticket-title { font-weight:700; font-size:18px; margin-bottom:8px; }
+    .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:12px 0; }
+    .stat { background:var(--cream); border-radius:10px; padding:10px 6px; text-align:center; }
+    .stat strong { display:block; font-size:23px; color:var(--navy); }
+    .stat span { display:block; color:var(--muted); font-size:11px; margin-top:3px; }
+    .small { color:var(--muted); font-size:12px; line-height:1.45; }
+    @media(max-width:390px){ .actions{grid-template-columns:1fr;} }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Potte Prut – QR Scanner</h1>
+  <p>Entrance check-in and food collection · Secure staff access</p>
+</header>
+<main>
+  <section class="panel">
+    <label for="station">Scanning station</label>
+    <select id="station">
+      <option>Entrance 1</option><option>Entrance 2</option><option>Entrance 3</option>
+      <option>Food Station 1</option><option>Food Station 2</option><option>Food Station 3</option>
+    </select>
+    <label for="staff">Attendant name</label>
+    <input id="staff" placeholder="Enter your name" autocomplete="name">
+    <label for="staffPin">Staff PIN</label>
+    <input id="staffPin" type="password" inputmode="numeric" placeholder="Enter organiser PIN" autocomplete="off">
+  </section>
+  <section class="panel">
+    <div id="reader"></div>
+    <button class="primary" id="startBtn" onclick="startScanner()">Start camera scanner</button>
+    <button class="secondary" id="stopBtn" onclick="stopScanner()" style="display:none">Stop camera</button>
+    <label for="ticketInput">Or enter ticket ID manually</label>
+    <input id="ticketInput" placeholder="NAC-3-1-001" autocapitalize="characters">
+    <button class="coral" onclick="lookupManual()">Find ticket</button>
+    <div id="status">Ready. Scan a ticket QR code or enter its ticket ID.</div>
+  </section>
+  <section class="panel" id="ticket">
+    <div class="ticket-title" id="holder"></div>
+    <div class="small" id="ticketId"></div>
+    <div class="stats">
+      <div class="stat"><strong id="allocated">0</strong><span>PLATES ALLOCATED</span></div>
+      <div class="stat"><strong id="redeemed">0</strong><span>PLATES COLLECTED</span></div>
+      <div class="stat"><strong id="remaining">0</strong><span>PLATES LEFT</span></div>
+    </div>
+    <div class="small" id="people"></div>
+    <div class="small" id="approval"></div>
+    <div class="small" id="checkin"></div>
+    <label for="quantity">Number of plates to redeem</label>
+    <input id="quantity" type="number" min="1" step="1" value="1">
+    <div class="actions">
+      <button class="coral" onclick="redeemMeals()">Redeem plates</button>
+      <button class="primary" onclick="checkIn()">Entrance check-in</button>
+    </div>
+    <button class="secondary" onclick="clearTicket()">Clear / scan next ticket</button>
+  </section>
+  <p class="small">Food collection does not require entrance check-in. Only approved tickets can collect food. Every food redemption is recorded in the shared spreadsheet.</p>
+</main>
+<script>
+  let scanner = null;
+  let currentTicket = '';
+  const $ = id => document.getElementById(id);
+  // Replace this placeholder with your deployed Apps Script Web App URL ending in /exec.
+  const API_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
+  function apiCall(params) {
+    return new Promise((resolve, reject) => {
+      if (API_URL.indexOf('PASTE_YOUR_') === 0) { reject(new Error('The organiser must add the Apps Script /exec URL to this page first.')); return; }
+      const callback = 'ppcb_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
+      const query = new URLSearchParams({ ...params, api: '1', callback, pin: $('staffPin').value.trim() });
+      const script = document.createElement('script');
+      let finished = false;
+      const cleanup = () => { if (script.parentNode) script.parentNode.removeChild(script); delete window[callback]; };
+      const timer = setTimeout(() => { if (!finished) { finished = true; cleanup(); reject(new Error('The Google Sheets server did not respond. Check your internet connection and Apps Script deployment.')); } }, 20000);
+      window[callback] = result => { if (finished) return; finished = true; clearTimeout(timer); cleanup(); if (result && result.success) resolve(result.data); else reject(new Error(result && result.error ? result.error : 'The server returned an unexpected response.')); };
+      script.onerror = () => { if (finished) return; finished = true; clearTimeout(timer); cleanup(); reject(new Error('Could not connect to the Google Sheets server. Check the Apps Script /exec URL and deployment access.')); };
+      script.src = API_URL + (API_URL.indexOf('?') === -1 ? '?' : '&') + query.toString();
+      document.head.appendChild(script);
+    });
+  }
+  function setStatus(msg, error=false) { $('status').textContent = msg; $('status').style.background = error ? '#fde9e5' : '#edf0f5'; $('status').style.color = error ? '#8a271b' : '#14233b'; }
+  async function startScanner() {
+    if (typeof Html5Qrcode === 'undefined') { setStatus('The camera scanner library could not load. Check your internet connection and reload the page.', true); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('This browser page cannot access the camera. Open this GitHub Pages link directly in Chrome over HTTPS.', true); return; }
+    $('startBtn').disabled = true;
+    setStatus('Requesting camera permission…');
+    let permissionStream = null;
+    try {
+      permissionStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      permissionStream.getTracks().forEach(track => track.stop());
+      permissionStream = null;
+      const devices = await Html5Qrcode.getCameras();
+      if (!devices || devices.length === 0) throw new Error('No camera was found on this phone.');
+      const rearCamera = devices.find(device => /back|rear|environment|world/i.test(device.label));
+      const selectedCamera = rearCamera || devices[devices.length - 1];
+      if (!scanner) scanner = new Html5Qrcode('reader');
+      setStatus('Starting ' + (selectedCamera.label || 'camera') + '…');
+      await scanner.start(selectedCamera.id, { fps: 10, qrbox: { width: 240, height: 180 } }, decoded => {
+        stopScanner(); $('ticketInput').value = decoded.trim(); loadTicket(decoded.trim());
+      });
+      $('startBtn').style.display = 'none'; $('stopBtn').style.display = 'block';
+      setStatus('Camera ready. Point it at a Potte Prut QR code.');
+    } catch (err) {
+      if (permissionStream) permissionStream.getTracks().forEach(track => track.stop());
+      $('startBtn').style.display = 'block'; $('stopBtn').style.display = 'none'; $('startBtn').disabled = false;
+      setStatus('Could not start camera: ' + (err && (err.message || String(err))), true);
+      return;
+    }
+    $('startBtn').disabled = false;
+  }
+  function stopScanner() {
+    if (scanner && scanner.isScanning) scanner.stop().then(() => { $('startBtn').style.display='block'; $('startBtn').disabled=false; $('stopBtn').style.display='none'; }).catch(() => {});
+    else { $('startBtn').style.display='block'; $('startBtn').disabled=false; $('stopBtn').style.display='none'; }
+  }
+  function lookupManual() { loadTicket($('ticketInput').value.trim()); }
+  async function loadTicket(id) {
+    if (!id) { setStatus('Enter or scan a ticket ID first.', true); return; }
+    setStatus('Looking up ' + id + ' …');
+    try { showTicket(await apiCall({ action: 'lookup', ticketId: id })); }
+    catch (err) { $('ticket').style.display='none'; setStatus(err.message || String(err), true); }
+  }
+  function showTicket(t) {
+    currentTicket = t.ticketId;
+    $('ticket').style.display='block'; $('holder').textContent = t.name || 'Ticket holder';
+    $('ticketId').textContent = t.ticketId;
+    $('allocated').textContent = t.allocated; $('redeemed').textContent = t.redeemed; $('remaining').textContent = t.remaining;
+    $('people').textContent = 'Adults: ' + t.adults + ' · Children: ' + t.children;
+    $('approval').textContent = t.approved ? 'Approval: Approved' : 'Approval: NOT APPROVED';
+    $('approval').style.color = t.approved ? '#23734b' : '#a22b20';
+    $('checkin').textContent = 'Entrance: ' + (t.checkedIn ? 'Checked in' : 'Not checked in');
+    $('quantity').value = 1;
+    setStatus(t.approved ? 'Ticket found. Choose an action below.' : 'Ticket found, but it is not approved. Food redemption is blocked.', !t.approved);
+  }
+  async function runAction(action, quantity) {
+    if (!currentTicket) { setStatus('Find a ticket first.', true); return; }
+    setStatus('Processing…');
+    try {
+      const result = await apiCall({ action: 'process', operation: action, ticketId: currentTicket, quantity: String(quantity), station: $('station').value, staff: $('staff').value.trim() });
+      showTicket(result); setStatus(result.message || 'Completed.');
+    } catch (err) { setStatus(err.message || String(err), true); }
+  }
+  function redeemMeals() { runAction('REDEEM_MEALS', Number($('quantity').value)); }
+  function checkIn() { runAction('CHECK_IN', 0); }
+  function clearTicket() { currentTicket=''; $('ticket').style.display='none'; $('ticketInput').value=''; $('quantity').value=1; setStatus('Ready for the next ticket.'); }
+</script>
+</body>
+</html>
