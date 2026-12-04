@@ -85,7 +85,7 @@
   let currentTicket = '';
   const $ = id => document.getElementById(id);
   // Replace this placeholder with your deployed Apps Script Web App URL ending in /exec.
-  const API_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
+  const API_URL = 'https://script.google.com/macros/s/AKfycbw86kEC7k6hPJK8rUJ0yT7QuBBEvlgKif1zSKr8RkUT9WwhLPsVG_ckmUXIXxur-vTOhw/exec';
   function apiCall(params) {
     return new Promise((resolve, reject) => {
       if (API_URL.indexOf('PASTE_YOUR_') === 0) { reject(new Error('The organiser must add the Apps Script /exec URL to this page first.')); return; }
